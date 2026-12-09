@@ -1,0 +1,59 @@
+name: MiRuta Valle MX - Real-Time Transit Push Alerts
+
+on:
+  schedule:
+    # Every 5 minutes during Valle de México transit hours (~05:00–00:55 CDMX / UTC-6)
+    - cron: '*/5 11-23,0-6 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Modo prueba (solo lee feeds, no envía notificaciones FCM)'
+        required: false
+        type: boolean
+        default: false
+      test_push:
+        description: 'Enviar 1 notificación push de prueba al tópico alertas_vallemx'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: miruta-transit-alerts-push
+  cancel-in-progress: false
+
+jobs:
+  check-and-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Restore previous alert snapshot
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/transit-alerts-state.json
+          key: transit-alerts-state-${{ github.run_id }}
+          restore-keys: |
+            transit-alerts-state-
+
+      - name: Check official SEMOVI / Metrobús feeds and send FCM pushes
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FCM_TOPIC: alertas_vallemx
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          TEST_PUSH: ${{ inputs.test_push || false }}
+        run: node scripts/transit-alerts-bot/check_and_push.mjs
+
+      - name: Save updated alert snapshot
+        if: ${{ !inputs.dry_run && !inputs.test_push }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/transit-alerts-state.json
+          key: transit-alerts-state-${{ github.run_id }}
